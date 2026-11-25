@@ -1,0 +1,15 @@
+{
+  "originHash" : "167abf511c96738b9d5574a002abfb70bb1dac4abf736c941951dd3f1deb1ad0",
+  "pins" : [
+    {
+      "identity" : "voacap",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/morria/voacap",
+      "state" : {
+        "branch" : "main",
+        "revision" : "fc4a6a137e858ee771b62057836fe46b73b96cb7"
+      }
+    }
+  ],
+  "version" : 3
+}

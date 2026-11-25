@@ -1,0 +1,9 @@
+build/
+DerivedData/
+.DS_Store
+xcuserdata/
+*.xcuserstate
+# Stray duplicates of the generated project.
+SpaceWeather [0-9]*.xcodeproj/
+# Screenshots taken while testing.
+/*.png

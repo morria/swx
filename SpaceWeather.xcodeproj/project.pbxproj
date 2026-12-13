@@ -15,6 +15,7 @@
 		2978E1E0DA7D53D1D66829B6 /* MapOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4A64F26C2FAA08D7669DBE8 /* MapOverlay.swift */; };
 		3805C11E7D760FA2FA459EE4 /* SunView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF81D873F6EDE6E9A930135F /* SunView.swift */; };
 		3A2D239E7855B40A95D086D0 /* ForecastView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2CC169BAC8502074F00D2984 /* ForecastView.swift */; };
+		5E7E0A1C9B3D4F2A8C6B1D04 /* MeteorsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E7E0A1C9B3D4F2A8C6B1D03 /* MeteorsView.swift */; };
 		4923A593DB3E53441E2DAB56 /* Propagation.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8B1FD4FE70669FCCDEA7CE9 /* Propagation.swift */; };
 		579BA2A0DC09435EDE421DC7 /* StationViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 956D767EB9FE0DB6A2A6A43E /* StationViews.swift */; };
 		5A3DEC698F05C83C1AA31023 /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = B177FDF1EB6E3C9C038538C0 /* Models.swift */; };
@@ -26,6 +27,7 @@
 		97F19A294C353BC94EEB2329 /* Station.swift in Sources */ = {isa = PBXBuildFile; fileRef = 278A626749ACEA7DFBC85BB3 /* Station.swift */; };
 		9CD0FBEBE18DCD8F108A70D0 /* Alerts.swift in Sources */ = {isa = PBXBuildFile; fileRef = FABEE04377E8A6EF5E62BBA4 /* Alerts.swift */; };
 		A6ABF31DD0DB9CA660923792 /* Ionosphere.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1848F5956AB6626799E1CACD /* Ionosphere.swift */; };
+		5E7E0A1C9B3D4F2A8C6B1D02 /* Meteors.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E7E0A1C9B3D4F2A8C6B1D01 /* Meteors.swift */; };
 		A6B595C5B75BBE50CB24F908 /* PathModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4F25DB931E4E4195B02AD205 /* PathModel.swift */; };
 		BDA5D8B54FB865125C4EAAFD /* coastline.json in Resources */ = {isa = PBXBuildFile; fileRef = B0C61617F70E069994F54F35 /* coastline.json */; };
 		C27B95B6A1057144A831B481 /* SWPC.swift in Sources */ = {isa = PBXBuildFile; fileRef = FD9BC028EBBD04E1D48705D3 /* SWPC.swift */; };
@@ -39,9 +41,11 @@
 /* Begin PBXFileReference section */
 		0CF8DC2753CD594F9A20E750 /* PathStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PathStore.swift; sourceTree = "<group>"; };
 		1848F5956AB6626799E1CACD /* Ionosphere.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Ionosphere.swift; sourceTree = "<group>"; };
+		5E7E0A1C9B3D4F2A8C6B1D01 /* Meteors.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Meteors.swift; sourceTree = "<group>"; };
 		1E8ABB80CB8FBC78BE840B41 /* VOACAP.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VOACAP.swift; sourceTree = "<group>"; };
 		278A626749ACEA7DFBC85BB3 /* Station.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Station.swift; sourceTree = "<group>"; };
 		2CC169BAC8502074F00D2984 /* ForecastView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ForecastView.swift; sourceTree = "<group>"; };
+		5E7E0A1C9B3D4F2A8C6B1D03 /* MeteorsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeteorsView.swift; sourceTree = "<group>"; };
 		3C5DBBA427A4311E18EE081D /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		4BD8A4252D6D2ED070FD4332 /* Components.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Components.swift; sourceTree = "<group>"; };
 		4F25DB931E4E4195B02AD205 /* PathModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PathModel.swift; sourceTree = "<group>"; };
@@ -85,6 +89,7 @@
 				8F220FB7F28AF543DFD23605 /* Assets.xcassets */,
 				B0C61617F70E069994F54F35 /* coastline.json */,
 				1848F5956AB6626799E1CACD /* Ionosphere.swift */,
+				5E7E0A1C9B3D4F2A8C6B1D01 /* Meteors.swift */,
 				6C282DF27B9398E98971EEF6 /* Metric.swift */,
 				B177FDF1EB6E3C9C038538C0 /* Models.swift */,
 				4F25DB931E4E4195B02AD205 /* PathModel.swift */,
@@ -115,6 +120,7 @@
 				B78B6AFCCB3A7CEC9D60F19C /* BandsView.swift */,
 				4BD8A4252D6D2ED070FD4332 /* Components.swift */,
 				2CC169BAC8502074F00D2984 /* ForecastView.swift */,
+				5E7E0A1C9B3D4F2A8C6B1D03 /* MeteorsView.swift */,
 				C4A64F26C2FAA08D7669DBE8 /* MapOverlay.swift */,
 				701B51FAECC680F5E6FD5B14 /* MetricDetailView.swift */,
 				C77C0FDDAF62F502C40183E0 /* NowView.swift */,
@@ -216,7 +222,9 @@
 				F3065BFA8E642F25A395D876 /* BandsView.swift in Sources */,
 				04324093582A79CF73351144 /* Components.swift in Sources */,
 				3A2D239E7855B40A95D086D0 /* ForecastView.swift in Sources */,
+				5E7E0A1C9B3D4F2A8C6B1D04 /* MeteorsView.swift in Sources */,
 				A6ABF31DD0DB9CA660923792 /* Ionosphere.swift in Sources */,
+				5E7E0A1C9B3D4F2A8C6B1D02 /* Meteors.swift in Sources */,
 				2978E1E0DA7D53D1D66829B6 /* MapOverlay.swift in Sources */,
 				C574ABB9B56B8424D9196311 /* Metric.swift in Sources */,
 				1D76AC7D9DA4AF4E1A642F12 /* MetricDetailView.swift in Sources */,

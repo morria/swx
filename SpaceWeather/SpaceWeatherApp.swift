@@ -24,6 +24,9 @@ struct SpaceWeatherApp: App {
                 Tab("Forecast", systemImage: "calendar") {
                     ForecastView()
                 }
+                Tab("Meteors", systemImage: "sparkles") {
+                    MeteorsView()
+                }
             }
             .environment(store)
             .environment(station)

@@ -45,6 +45,12 @@ struct SpaceWeatherApp: App {
                 guard let origin = station.coordinate else { return }
                 await paths.update(origin: origin, transmitter: station.transmitter, sunspotNumber: store.snapshot?.smoothedSSN ?? 80)
             }
+            .task(id: MeteorKey(enabled: alerts.meteors, coordinate: station.coordinate, active: scenePhase == .active)) {
+                // Book meteor reminders for the coming weeks from the 4-character grid square.
+                guard scenePhase == .active else { return }
+                let grid = station.coordinate.map { String(Maidenhead.locator($0).prefix(4)) }
+                await MeteorAlerts.reschedule(enabled: alerts.meteors, origin: grid.flatMap(Maidenhead.coordinate), grid: grid)
+            }
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active {
                     Task { await store.refreshIfStale() }
@@ -63,4 +69,10 @@ private struct PathKey: Equatable {
     let coordinate: Coordinate?
     let transmitter: Transmitter
     let fetched: Date?
+}
+
+private struct MeteorKey: Equatable {
+    let enabled: Bool
+    let coordinate: Coordinate?
+    let active: Bool
 }

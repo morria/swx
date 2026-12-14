@@ -364,3 +364,77 @@ extension Double {
         return value < 0 ? value + 360 : value
     }
 }
+
+/// A local notification about a meteor shower, worked out ahead of time.
+struct MeteorReminder: Equatable, Sendable {
+    let identifier: String
+    let date: Date
+    let title: String
+    let body: String
+}
+
+extension MeteorCalendar {
+    /// Showers worth a reminder: the strong night showers and the main daytime radio showers.
+    static func isNotable(_ shower: MeteorShower) -> Bool {
+        (shower.zhr ?? 0) >= 10 || ["ZPE", "BTA"].contains(shower.code)
+    }
+
+    /// Reminders for the notable showers peaking in the next `days` days: one three days
+    /// ahead, and one as the peak nears, when the radiant climbs past 20° from the grid
+    /// square in the 12 hours before the peak, or else six hours before the peak.
+    static func reminders(from now: Date, days: Double = 45, origin: Coordinate?, grid: String?,
+                          timeZone: TimeZone = .current) -> [MeteorReminder] {
+        let time = Date.FormatStyle(date: .omitted, time: .shortened, timeZone: timeZone)
+        let day = Date.FormatStyle(timeZone: timeZone).weekday(.wide).month(.wide).day()
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+
+        var reminders: [MeteorReminder] = []
+        for peak in peaks(around: now) where isNotable(peak.shower) && peak.peak > now && peak.peak.timeIntervalSince(now) < days * 86400 {
+            let shower = peak.shower
+            let year = calendar.component(.year, from: peak.peak)
+            let rate = shower.zhrText.map { "ZHR about \($0)" } ?? "Radio only"
+            let moon = Sky.moonPhase(at: peak.peak)
+            let moonText = "Moon \(Int((moon.illumination * 100).rounded()))% lit"
+
+            // Three days ahead, at 9 in the morning local time.
+            var components = calendar.dateComponents([.year, .month, .day], from: peak.peak.addingTimeInterval(-3 * 86400))
+            components.hour = 9
+            if let ahead = calendar.date(from: components), ahead > now {
+                let kindText = shower.kind == .daytime ? "Daytime radio shower: good for meteor scatter." : "\(rate), \(moonText.lowercased())."
+                reminders.append(MeteorReminder(
+                    identifier: "meteor-\(shower.code)-\(year)-ahead",
+                    date: ahead,
+                    title: "\(shower.name) Peak \(peak.peak.formatted(day))",
+                    body: "Maximum expected around \(peak.peak.formatted(time)). \(kindText)"))
+            }
+
+            // As the peak nears: when the radiant climbs past 20°, or six hours before.
+            var near = peak.peak.addingTimeInterval(-6 * 3600)
+            var radiantText = ""
+            if let origin, let grid {
+                let start = peak.peak.addingTimeInterval(-12 * 3600)
+                let samples = peak.elevations(from: origin, start: start, hours: 12, step: 600)
+                if let rise = MeteorPeak.windows(samples, above: 20).last?.lowerBound, rise > start {
+                    near = rise
+                }
+                let elevation = peak.radiantPosition(from: origin, at: near).elevation
+                if elevation >= 0 {
+                    radiantText = " The radiant is \(Int(elevation.rounded()))° up from \(grid)."
+                } else if let rises = MeteorPeak.windows(peak.elevations(from: origin, start: near, hours: 12, step: 600), above: 0).first?.lowerBound {
+                    radiantText = " The radiant rises from \(grid) at \(rises.formatted(time))."
+                } else {
+                    radiantText = " The radiant stays below the horizon from \(grid) around the peak."
+                }
+            }
+            if near > now {
+                reminders.append(MeteorReminder(
+                    identifier: "meteor-\(shower.code)-\(year)-near",
+                    date: near,
+                    title: "\(shower.name) Nearing Peak",
+                    body: "Maximum around \(peak.peak.formatted(time)), \(rate).\(radiantText)"))
+            }
+        }
+        return reminders.sorted { $0.date < $1.date }
+    }
+}

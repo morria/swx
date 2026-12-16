@@ -19,6 +19,8 @@ final class AlertSettings {
     var goodConditions: Bool { didSet { save() } }
     /// Solar flux at or above which quiet conditions count as exceptional.
     var goodFlux: Int { didSet { save() } }
+    /// Reminders before notable meteor showers and as each peak nears.
+    var meteors: Bool { didSet { save() } }
 
     /// Whether iOS has been told not to show this app's notifications.
     private(set) var notificationsDenied = false
@@ -36,9 +38,13 @@ final class AlertSettings {
         radiationLevel = defaults.object(forKey: "alert.radiation.level") as? Int ?? 2
         goodConditions = defaults.bool(forKey: "alert.good")
         goodFlux = defaults.object(forKey: "alert.good.flux") as? Int ?? 150
+        meteors = defaults.bool(forKey: "alert.meteors")
     }
 
+    /// Whether any space-weather alert is on; these need background checks.
     var anyEnabled: Bool { geomagnetic || blackout || radiation || goodConditions }
+    /// Whether any notification at all is on, including meteor reminders.
+    var anyNotifications: Bool { anyEnabled || meteors }
 
     private func save() {
         defaults.set(geomagnetic, forKey: "alert.geomagnetic")
@@ -49,7 +55,8 @@ final class AlertSettings {
         defaults.set(radiationLevel, forKey: "alert.radiation.level")
         defaults.set(goodConditions, forKey: "alert.good")
         defaults.set(goodFlux, forKey: "alert.good.flux")
-        if anyEnabled { Task { await requestPermission() } }
+        defaults.set(meteors, forKey: "alert.meteors")
+        if anyNotifications { Task { await requestPermission() } }
     }
 
     /// Ask iOS for permission the first time an alert is switched on.
@@ -58,7 +65,7 @@ final class AlertSettings {
         let granted = (try? await center.requestAuthorization(options: [.alert, .sound])) ?? false
         let status = await center.notificationSettings().authorizationStatus
         notificationsDenied = !granted && status == .denied
-        if granted { SpaceWeatherAlerts.scheduleBackgroundCheck() }
+        if granted && anyEnabled { SpaceWeatherAlerts.scheduleBackgroundCheck() }
     }
 
     /// Send a sample alert and say, in words for the settings screen, what happened.
@@ -235,6 +242,38 @@ enum SpaceWeatherAlerts {
         let snapshot = await SWPC.fetch(previous: nil)
         guard !snapshot.isEmpty else { return }
         await evaluate(snapshot, settings: settings)
+    }
+}
+
+/// Meteor shower reminders are local notifications booked ahead of time, since every
+/// peak is computed on the device.
+enum MeteorAlerts {
+    private static let prefix = "meteor-"
+
+    /// Replace any booked reminders with ones for the coming weeks. Call whenever the app
+    /// becomes active, the setting changes or the location changes.
+    static func reschedule(enabled: Bool, origin: Coordinate?, grid: String?) async {
+        let center = UNUserNotificationCenter.current()
+        let pending = await center.pendingNotificationRequests().map(\.identifier).filter { $0.hasPrefix(prefix) }
+        center.removePendingNotificationRequests(withIdentifiers: pending)
+        guard enabled else { return }
+        if await center.notificationSettings().authorizationStatus == .notDetermined {
+            _ = try? await center.requestAuthorization(options: [.alert, .sound])
+        }
+        let status = await center.notificationSettings().authorizationStatus
+        guard status == .authorized || status == .provisional || status == .ephemeral else { return }
+
+        // iOS keeps at most 64 pending notifications per app; a few weeks needs far fewer.
+        for reminder in MeteorCalendar.reminders(from: Date(), origin: origin, grid: grid).prefix(24) {
+            let content = UNMutableNotificationContent()
+            content.title = reminder.title
+            content.body = reminder.body
+            content.sound = .default
+            content.threadIdentifier = "meteors"
+            let components = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: reminder.date)
+            let trigger = UNCalendarNotificationTrigger(dateMatching: components, repeats: false)
+            try? await center.add(UNNotificationRequest(identifier: reminder.identifier, content: content, trigger: trigger))
+        }
     }
 }
 

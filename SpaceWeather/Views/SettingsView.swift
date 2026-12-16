@@ -103,7 +103,8 @@ struct SettingsView: View {
                             ForEach(AlertSettings.fluxChoices, id: \.self) { Text("\($0)").tag($0) }
                         }
                     }
-                    if alerts.anyEnabled {
+                    Toggle("Meteor Showers", isOn: $alerts.meteors)
+                    if alerts.anyNotifications {
                         Button("Send a Test Alert") {
                             Task { testResult = await alerts.sendTest() }
                         }
@@ -120,7 +121,7 @@ struct SettingsView: View {
                         Text("Notifications are off for SWX. Turn them on in Settings to receive alerts.")
                             .foregroundStyle(.red)
                     } else {
-                        Text("Storm alerts follow NOAA’s latest K index, X-ray and proton measurements. Excellent conditions means solar flux at or above your level with a quiet geomagnetic field, at most once a day. SWX checks in the background when iOS allows, so an alert can arrive an hour or more after conditions change, and Background App Refresh must be on.")
+                        Text("Storm alerts follow NOAA’s latest K index, X-ray and proton measurements. Excellent conditions means solar flux at or above your level with a quiet geomagnetic field, at most once a day. SWX checks in the background when iOS allows, so an alert can arrive an hour or more after conditions change, and Background App Refresh must be on. Meteor shower reminders come three days before each major shower peaks and again as the peak nears, when the radiant climbs above 20° from your grid square.")
                     }
                 }
 

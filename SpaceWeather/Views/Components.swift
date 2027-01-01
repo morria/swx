@@ -22,6 +22,8 @@ struct MetricChart: View {
     let metric: Metric
     let samples: [Sample]
     var detailed = false
+    /// Names the threshold line. Small charts leave it out where the axis already says it.
+    var labelsThreshold = true
 
     var body: some View {
         Chart {
@@ -50,9 +52,11 @@ struct MetricChart: View {
                     .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 4]))
                     .foregroundStyle(Color.secondary)
                     .annotation(position: metric == .bz ? .bottom : .top, alignment: .leading) {
-                        Text(threshold.label)
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
+                        if labelsThreshold {
+                            Text(threshold.label)
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
                     }
             }
             if detailed, metric == .smoothedSSN {
@@ -62,7 +66,7 @@ struct MetricChart: View {
             }
         }
         .metricYScale(metric, samples: samples)
-        .metricYAxis(detailed ? metric : nil)
+        .metricYAxis(detailed ? metric : nil, samples: samples)
         .timeXAxis(detailed ? xAxis : nil, samples: samples)
         .chartLegend(.hidden)
         .accessibilityLabel("\(metric.title) chart")
@@ -149,6 +153,10 @@ extension View {
     }
 }
 
+private func protonCeiling(_ samples: [Sample]) -> Double {
+    max(100, (samples.map(\.value).max() ?? 0) * 10)
+}
+
 private extension View {
     @ViewBuilder
     func metricYScale(_ metric: Metric, samples: [Sample]) -> some View {
@@ -161,14 +169,14 @@ private extension View {
         case .xray:
             chartYScale(domain: 1e-8...1e-3, type: .log)
         case .protons:
-            chartYScale(domain: 0.1...max(100, peak * 10), type: .log)
+            chartYScale(domain: 0.1...protonCeiling(samples), type: .log)
         default:
             chartYScale(domain: .automatic(includesZero: false))
         }
     }
 
     @ViewBuilder
-    func metricYAxis(_ metric: Metric?) -> some View {
+    func metricYAxis(_ metric: Metric?, samples: [Sample]) -> some View {
         switch metric {
         case nil:
             chartYAxis(.hidden)
@@ -185,7 +193,8 @@ private extension View {
             }
         case .protons:
             chartYAxis {
-                AxisMarks(values: [0.1, 1, 10, 100, 1000, 10000]) { _ in
+                // Marks above the top of the scale would be drawn outside the chart.
+                AxisMarks(values: [0.1, 1, 10, 100, 1000, 10000].filter { $0 <= protonCeiling(samples) }) { _ in
                     AxisGridLine()
                     AxisValueLabel()
                 }
@@ -202,12 +211,14 @@ private extension View {
 
 /// A rounded card on the grouped background.
 struct Card<Content: View>: View {
+    /// Grow to the height of the row.
+    var fills = false
     @ViewBuilder var content: Content
 
     var body: some View {
         content
             .padding(16)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity, maxHeight: fills ? .infinity : nil, alignment: fills ? .topLeading : .leading)
             .background(Color(.secondarySystemGroupedBackground), in: .rect(cornerRadius: 22, style: .continuous))
     }
 }

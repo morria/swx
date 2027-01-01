@@ -3,12 +3,19 @@ import SwiftUI
 
 struct ForecastView: View {
     @Environment(Store.self) private var store
+    @Environment(\.isWide) private var isWide
+    @Environment(\.fitsStatus) private var fitsStatus
+    @State private var showingSettings = false
 
     var body: some View {
         NavigationStack {
             Group {
                 if let snapshot = store.snapshot {
-                    list(snapshot)
+                    if isWide {
+                        wideContent(snapshot)
+                    } else {
+                        list(snapshot)
+                    }
                 } else if store.lastRefreshFailed {
                     ContentUnavailableView {
                         Label("Can’t Load Forecast", systemImage: "wifi.slash")
@@ -29,7 +36,73 @@ struct ForecastView: View {
             .background(Color(.systemGroupedBackground))
             .navigationTitle("Forecast")
             .toolbarTitleDisplayMode(.inlineLarge)
+            .toolbar {
+                PadStatus(text: store.snapshot.map { "Updated \($0.fetched.localTime)" } ?? "", isShown: fitsStatus)
+                if Pad.isPad { SettingsButton(isPresented: $showingSettings) }
+            }
+            .sheet(isPresented: $showingSettings) { SettingsView() }
         }
+    }
+
+    /// The next days on top, the next weeks below them and the next years at the bottom,
+    /// with the charts sized so that all of it fits the window.
+    private func wideContent(_ snapshot: Snapshot) -> some View {
+        let predictedKp = snapshot.kpForecast.filter(\.predicted)
+        let days = outlookDays(snapshot)
+        let flux = snapshot.outlook.compactMap { day in day.f107.map { Sample(date: day.date, value: $0) } }
+        let ap = snapshot.outlook.compactMap { day in day.ap.map { Sample(date: day.date, value: $0) } }
+
+        return PadPage { size in
+            let twoColumns = size.width >= 900
+            let pair = twoColumns ? AnyLayout(HStackLayout(alignment: .top, spacing: 12)) : AnyLayout(VStackLayout(spacing: 16))
+            let chart = twoColumns ? min(max((size.height - 370) / 3, 130), 280) : 160
+
+            VStack(alignment: .leading, spacing: 16) {
+                pair {
+                    if !days.isEmpty {
+                        PadSection(title: "Next 3 Days") {
+                            Card(fills: true) { DayTable(days: days) }
+                        }
+                    }
+                    if !predictedKp.isEmpty {
+                        PadSection(title: "Predicted K Index") {
+                            Card(fills: true) { kpChart(predictedKp, height: chart) }
+                        }
+                    }
+                }
+                .fixedSize(horizontal: false, vertical: true)
+
+                if flux.count > 1 {
+                    PadSection(title: "45-Day Outlook") {
+                        pair {
+                            Card(fills: true) { outlookChart(title: "Solar Flux", unit: "sfu", samples: flux, metric: .sfi, height: chart) }
+                            if ap.count > 1 {
+                                Card(fills: true) { outlookChart(title: "A Index", unit: "", samples: ap, metric: .aIndex, height: chart) }
+                            }
+                        }
+                        .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+
+                if snapshot.cycle.count > 1 {
+                    PadSection(title: "Solar Cycle") {
+                        Card {
+                            VStack(alignment: .leading, spacing: 12) {
+                                chartHeader("Smoothed Sunspot Number", range: snapshot.cycle)
+                                MetricChart(metric: .smoothedSSN, samples: snapshot.cycle, detailed: true)
+                                    .frame(height: chart)
+                            }
+                        }
+                    }
+                }
+
+                Text((fitsStatus ? "" : "Updated \(snapshot.fetched.localTime). ") + "Forecast days are UTC days. Source: NOAA Space Weather Prediction Center")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 4)
+            }
+        }
+        .refreshable { await store.refresh() }
     }
 
     private func list(_ snapshot: Snapshot) -> some View {
@@ -53,43 +126,8 @@ struct ForecastView: View {
 
             if !predictedKp.isEmpty {
                 Section("Predicted K Index") {
-                    Chart {
-                        ForEach(predictedKp) { entry in
-                            RectangleMark(
-                                xStart: .value("Time", entry.date.addingTimeInterval(900)),
-                                xEnd: .value("Time", entry.date.addingTimeInterval(3 * 3600 - 900)),
-                                yStart: .value("Kp", 0),
-                                yEnd: .value("Kp", max(entry.kp, 0.12))
-                            )
-                            .foregroundStyle(Metric.kp.band(for: entry.kp).level.color)
-                            .cornerRadius(2)
-                        }
-                        RuleMark(y: .value("Storm", 5))
-                            .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 4]))
-                            .foregroundStyle(Color.secondary)
-                            .annotation(position: .top, alignment: .leading) {
-                                Text("G1 storm")
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
-                            }
-                    }
-                    .chartYScale(domain: 0...9)
-                    .chartXScale(domain: predictedKp[0].date...predictedKp[predictedKp.count - 1].date.addingTimeInterval(3 * 3600))
-                    .chartYAxis { AxisMarks(values: [0, 3, 6, 9]) }
-                    .chartXAxis {
-                        AxisMarks(values: .stride(by: .day, calendar: .current)) { value in
-                            AxisGridLine()
-                            AxisTick()
-                            // Skip a label that would be cut off at the trailing edge.
-                            if let date = value.as(Date.self), let last = predictedKp.last?.date,
-                               last.timeIntervalSince(date) > 9 * 3600 {
-                                AxisValueLabel(format: Date.FormatStyle().weekday(.abbreviated))
-                            }
-                        }
-                    }
-                    .frame(height: 160)
-                    .padding(.vertical, 8)
-                    .accessibilityLabel("Predicted K index chart")
+                    kpChart(predictedKp, height: 160)
+                        .padding(.vertical, 8)
                 }
             }
 
@@ -124,7 +162,7 @@ struct ForecastView: View {
         .refreshable { await store.refresh() }
     }
 
-    private func outlookChart(title: String, unit: String, samples: [Sample], metric: Metric) -> some View {
+    private func outlookChart(title: String, unit: String, samples: [Sample], metric: Metric, height: CGFloat = 140) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             chartHeader(title, range: samples, unit: unit)
             Chart(samples) { sample in
@@ -146,10 +184,49 @@ struct ForecastView: View {
             }
             .chartYScale(domain: .automatic(includesZero: metric == .aIndex))
             .timeXAxis(.utcDays(14), samples: samples)
-            .frame(height: 140)
+            .frame(height: height)
             .accessibilityLabel("\(title) outlook chart")
         }
         .padding(.vertical, 8)
+    }
+
+    private func kpChart(_ predictedKp: [KpForecast], height: CGFloat) -> some View {
+        Chart {
+            ForEach(predictedKp) { entry in
+                RectangleMark(
+                    xStart: .value("Time", entry.date.addingTimeInterval(900)),
+                    xEnd: .value("Time", entry.date.addingTimeInterval(3 * 3600 - 900)),
+                    yStart: .value("Kp", 0),
+                    yEnd: .value("Kp", max(entry.kp, 0.12))
+                )
+                .foregroundStyle(Metric.kp.band(for: entry.kp).level.color)
+                .cornerRadius(2)
+            }
+            RuleMark(y: .value("Storm", 5))
+                .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 4]))
+                .foregroundStyle(Color.secondary)
+                .annotation(position: .top, alignment: .leading) {
+                    Text("G1 storm")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+        }
+        .chartYScale(domain: 0...9)
+        .chartXScale(domain: predictedKp[0].date...predictedKp[predictedKp.count - 1].date.addingTimeInterval(3 * 3600))
+        .chartYAxis { AxisMarks(values: [0, 3, 6, 9]) }
+        .chartXAxis {
+            AxisMarks(values: .stride(by: .day, calendar: .current)) { value in
+                AxisGridLine()
+                AxisTick()
+                // Skip a label that would be cut off at the trailing edge.
+                if let date = value.as(Date.self), let last = predictedKp.last?.date,
+                   last.timeIntervalSince(date) > 9 * 3600 {
+                    AxisValueLabel(format: Date.FormatStyle().weekday(.abbreviated))
+                }
+            }
+        }
+        .frame(height: height)
+        .accessibilityLabel("Predicted K index chart")
     }
 
     private func chartHeader(_ title: String, range samples: [Sample], unit: String = "") -> some View {
@@ -186,6 +263,78 @@ private struct ForecastDay: Identifiable {
     let scale: ScaleDay
     let maxKp: Double?
     var id: Date { date }
+}
+
+/// The three days as a table, with the column names spelled out once.
+private struct DayTable: View {
+    let days: [ForecastDay]
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(alignment: .bottom, spacing: 12) {
+                cell { Text("Day") }
+                heading("Radio blackout", "R1–R2")
+                heading("Strong blackout", "R3+")
+                heading("Radiation storm", "S1+")
+                heading("Highest", "Kp")
+            }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .padding(.bottom, 8)
+
+            ForEach(days) { day in
+                Divider()
+                HStack(spacing: 12) {
+                    cell {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(day.isToday ? "Today" : day.date.formatted(Date.FormatStyle(timeZone: .gmt).weekday(.wide)))
+                                .font(.headline)
+                            Text(day.date.formatted(Date.FormatStyle(timeZone: .gmt).month(.abbreviated).day()))
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    value(day.scale.rMinorProbability)
+                    value(day.scale.rMajorProbability)
+                    value(day.scale.sProbability)
+                    cell {
+                        if let kp = day.maxKp {
+                            StatusLabel(text: Metric.kp.format(kp), color: Metric.kp.band(for: kp).level.color)
+                        } else {
+                            Text("—")
+                        }
+                    }
+                }
+                .font(.title3.weight(.medium))
+                .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .padding(.vertical, 6)
+                .frame(maxHeight: .infinity)
+                .accessibilityElement(children: .combine)
+            }
+        }
+    }
+
+    /// Every cell takes an equal share, so the columns line up from row to row.
+    private func cell(@ViewBuilder _ content: () -> some View) -> some View {
+        content().frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func heading(_ name: String, _ code: String) -> some View {
+        cell {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(name)
+                Text(code).fontWeight(.semibold)
+            }
+        }
+        .lineLimit(1)
+        .minimumScaleFactor(0.8)
+    }
+
+    private func value(_ percent: Int?) -> some View {
+        cell { Text(percent.map { "\($0)%" } ?? "—") }
+    }
 }
 
 private struct DayRow: View {

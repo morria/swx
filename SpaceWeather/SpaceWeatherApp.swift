@@ -28,6 +28,7 @@ struct SpaceWeatherApp: App {
                     MeteorsView()
                 }
             }
+            .adaptsToWindow()
             .environment(store)
             .environment(station)
             .environment(paths)

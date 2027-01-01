@@ -55,37 +55,70 @@ struct SolarImage: Identifiable, Hashable {
 }
 
 struct SunView: View {
+    @Environment(\.isWide) private var isWide
     @State private var refresh = 0
+    @State private var showingSettings = false
     @ScaledMetric private var tileMinimum: CGFloat = 156
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: tileMinimum), spacing: 12)], spacing: 12) {
-                        ForEach(SolarImage.all) { image in
-                            NavigationLink(value: image) {
-                                SolarImageTile(image: image, refresh: refresh)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    Text("Latest images from the NOAA Space Weather Prediction Center.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 4)
-                }
-                .padding(.horizontal, 16)
-                .padding(.bottom, 24)
+            Group {
+                if isWide { wideContent } else { content }
             }
             .background(Color(.systemGroupedBackground))
             .navigationTitle("Sun")
             .toolbarTitleDisplayMode(.inlineLarge)
+            .toolbar { if Pad.isPad { SettingsButton(isPresented: $showingSettings) } }
+            .sheet(isPresented: $showingSettings) { SettingsView() }
             .refreshable { refresh += 1 }
             .navigationDestination(for: SolarImage.self) { image in
                 SolarImageDetailView(image: image, refresh: refresh)
             }
         }
+    }
+
+    private var content: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: tileMinimum), spacing: 12)], spacing: 12) {
+                    ForEach(SolarImage.all) { image in
+                        NavigationLink(value: image) {
+                            SolarImageTile(image: image, refresh: refresh)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                source
+            }
+            .padding(.horizontal, 16)
+            .padding(.bottom, 24)
+        }
+    }
+
+    /// All six images on screen at once, as large as they will go.
+    private var wideContent: some View {
+        PadPage { size in
+            let columns = size.width > size.height ? 3 : 2
+            let rows = CGFloat(SolarImage.all.count / columns)
+            let width = (size.width - CGFloat(columns - 1) * 12) / CGFloat(columns) - 24
+            let fitted = (size.height - 34 - (rows - 1) * 12) / rows - 58
+            VStack(alignment: .leading, spacing: 12) {
+                TileRows(items: SolarImage.all, columns: columns) { image in
+                    NavigationLink(value: image) {
+                        WideSolarTile(image: image, refresh: refresh, height: min(width, max(fitted, width * 0.75)))
+                    }
+                    .buttonStyle(.plain)
+                }
+                source
+            }
+        }
+    }
+
+    private var source: some View {
+        Text("Latest images from the NOAA Space Weather Prediction Center.")
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 4)
     }
 }
 
@@ -93,10 +126,11 @@ struct SunView: View {
 private struct SolarPicture: View {
     let image: SolarImage
     let refresh: Int
+    /// A fixed height, with black at the sides if that makes it wider than square.
+    var height: CGFloat?
 
     var body: some View {
-        Color.black
-            .aspectRatio(1, contentMode: .fit)
+        backing
             .overlay {
                 AsyncImage(url: image.url(refresh: refresh)) { phase in
                     switch phase {
@@ -113,6 +147,15 @@ private struct SolarPicture: View {
                 }
             }
             .accessibilityLabel("\(image.title) image")
+    }
+
+    @ViewBuilder
+    private var backing: some View {
+        if let height {
+            Color.black.frame(height: height)
+        } else {
+            Color.black.aspectRatio(1, contentMode: .fit)
+        }
     }
 }
 
@@ -143,51 +186,109 @@ private struct SolarImageTile: View {
     }
 }
 
+private struct WideSolarTile: View {
+    let image: SolarImage
+    let refresh: Int
+    let height: CGFloat
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            SolarPicture(image: image, refresh: refresh, height: height)
+                .clipShape(.rect(cornerRadius: 12, style: .continuous))
+            HStack(alignment: .firstTextBaseline) {
+                Text(image.title)
+                    .font(.headline)
+                Spacer()
+                Text(image.subtitle)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            .lineLimit(1)
+            .padding(.horizontal, 4)
+        }
+        .padding(12)
+        .background(Color(.secondarySystemGroupedBackground), in: .rect(cornerRadius: 22, style: .continuous))
+        .contentShape(.rect(cornerRadius: 22))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(image.title), \(image.subtitle)")
+        .accessibilityAddTraits(.isButton)
+    }
+}
+
 private struct SolarImageDetailView: View {
     let image: SolarImage
     let refresh: Int
     @State private var zooming = false
+    @Environment(\.isWide) private var isWide
 
     var body: some View {
-        List {
-            Section {
-                Button {
-                    zooming = true
-                } label: {
-                    SolarPicture(image: image, refresh: refresh)
-                        .overlay(alignment: .bottomTrailing) {
-                            Image(systemName: "arrow.up.left.and.arrow.down.right")
-                                .font(.footnote.weight(.semibold))
-                                .foregroundStyle(.white)
-                                .padding(8)
-                                .background(.black.opacity(0.5), in: .circle)
-                                .padding(10)
-                                .accessibilityHidden(true)
-                        }
+        Group {
+            if isWide {
+                // Beside the picture in landscape, below it in portrait.
+                GeometryReader { geometry in
+                    let landscape = geometry.size.width > geometry.size.height
+                    let layout = landscape ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
+                    layout {
+                        picture
+                            .clipShape(.rect(cornerRadius: 22, style: .continuous))
+                            .frame(maxWidth: .infinity, maxHeight: landscape ? .infinity : nil)
+                            .padding(.horizontal, 20)
+                            .padding(.bottom, 20)
+                        List { notes }
+                            .frame(width: landscape ? min(max(geometry.size.width * 0.3, 300), 400) : nil)
+                    }
                 }
-                .buttonStyle(.plain)
-                .listRowInsets(EdgeInsets())
-                .accessibilityHint("Opens full screen to zoom")
-            } footer: {
-                Text("\(image.subtitle). Tap the image to zoom.")
-            }
-
-            Section("About") {
-                Text(image.about)
-            }
-
-            Section {
-                Text(image.lookFor)
-            } header: {
-                Text("What to Look For")
-            } footer: {
-                Text("Source: NOAA Space Weather Prediction Center")
+                .background(Color(.systemGroupedBackground))
+            } else {
+                List {
+                    Section {
+                        picture
+                            .listRowInsets(EdgeInsets())
+                    } footer: {
+                        Text("\(image.subtitle). Tap the image to zoom.")
+                    }
+                    notes
+                }
             }
         }
         .navigationTitle(image.title)
         .navigationBarTitleDisplayMode(.inline)
         .fullScreenCover(isPresented: $zooming) {
             SolarImageViewer(image: image, refresh: refresh)
+        }
+    }
+
+    private var picture: some View {
+        Button {
+            zooming = true
+        } label: {
+            SolarPicture(image: image, refresh: refresh)
+                .overlay(alignment: .bottomTrailing) {
+                    Image(systemName: "arrow.up.left.and.arrow.down.right")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .padding(8)
+                        .background(.black.opacity(0.5), in: .circle)
+                        .padding(10)
+                        .accessibilityHidden(true)
+                }
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("Opens full screen to zoom")
+    }
+
+    @ViewBuilder
+    private var notes: some View {
+        Section("About") {
+            Text(image.about)
+        }
+
+        Section {
+            Text(image.lookFor)
+        } header: {
+            Text("What to Look For")
+        } footer: {
+            Text("Source: NOAA Space Weather Prediction Center")
         }
     }
 }

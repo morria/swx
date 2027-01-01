@@ -6,6 +6,8 @@ struct BandsView: View {
     @Environment(Station.self) private var station
     @Environment(PathStore.self) private var paths
 
+    @Environment(\.isWide) private var isWide
+    @Environment(\.fitsStatus) private var fitsStatus
     @State private var showingSettings = false
     @ScaledMetric private var tileMinimum: CGFloat = 156
 
@@ -14,6 +16,8 @@ struct BandsView: View {
             Group {
                 if station.coordinate == nil {
                     estimates
+                } else if isWide {
+                    wideContent
                 } else {
                     content
                 }
@@ -22,7 +26,10 @@ struct BandsView: View {
             .navigationTitle("Bands")
             .toolbarTitleDisplayMode(.inlineLarge)
             .navigationSubtitle(subtitle)
-            .toolbar { SettingsButton(isPresented: $showingSettings) }
+            .toolbar {
+                PadStatus(text: subtitle, isShown: fitsStatus)
+                SettingsButton(isPresented: $showingSettings)
+            }
             .sheet(isPresented: $showingSettings) { SettingsView() }
             .navigationDestination(for: Band.self) { band in
                 BandDetailView(band: band)
@@ -52,8 +59,10 @@ struct BandsView: View {
                     BandsCard(bands: bands)
                 }
             }
+            .frame(maxWidth: isWide ? 680 : nil)
             .padding(.horizontal, 16)
             .padding(.bottom, 24)
+            .frame(maxWidth: .infinity)
         }
     }
 
@@ -82,6 +91,68 @@ struct BandsView: View {
         await paths.update(origin: origin, transmitter: station.transmitter, sunspotNumber: store.snapshot?.smoothedSSN ?? 80, force: force)
     }
 
+    private var failure: some View {
+        Card {
+            VStack(alignment: .leading, spacing: 12) {
+                Label("Can’t Load Band Maps", systemImage: "wifi.slash")
+                    .font(.headline)
+                Text("Check your internet connection and try again.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                Button("Try Again") { Task { await update(force: true) } }
+                    .buttonStyle(.borderedProminent)
+            }
+        }
+    }
+
+    /// One strip of conditions, one line of controls, and maps as large as the window allows.
+    private var wideContent: some View {
+        PadPage { size in
+            // Five across leaves a tenth place, which holds the map key.
+            let columns = size.width >= 1100 ? 5 : 3
+            let rows = columns == 5 ? 2 : 3
+            let natural = (size.width - CGFloat(columns - 1) * 12) / CGFloat(columns) - 32
+            // Shrink the maps a little if that gets every band on screen at once.
+            let fitted = (size.height - (columns == 5 ? 205 : 235)) / CGFloat(rows) - 138
+            let side = min(natural, max(fitted, natural * 0.8))
+
+            VStack(alignment: .leading, spacing: 12) {
+                if let coordinate = station.coordinate {
+                    StationStrip(coordinate: coordinate, overhead: paths.overhead, width: size.width)
+                }
+                MapControls(inline: true)
+                if columns != 5 {
+                    SignalLegend(scale: paths.layer == .voacap ? .reliability : .signal)
+                        .padding(.horizontal, 4)
+                }
+                if paths.maps.isEmpty, paths.failed {
+                    failure
+                } else {
+                    let shown = paths.shownMaps
+                    let pending = shown.isEmpty
+                    let maps = pending ? Band.all.reversed().map(BandMap.empty) : shown.reversed()
+                    TileRows(items: maps.map(BandCell.map) + (columns == 5 ? [.key] : []), columns: columns) { cell in
+                        switch cell {
+                        case .map(let map):
+                            NavigationLink(value: map.band) {
+                                BandTile(map: map, pending: pending, mapSide: side)
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(pending)
+                        case .key:
+                            MapKey()
+                        }
+                    }
+                }
+                Text(fitsStatus ? footnote : "\(subtitle). \(footnote)")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 4)
+            }
+        }
+        .refreshable { await update(force: true) }
+    }
+
     private var content: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
@@ -98,17 +169,7 @@ struct BandsView: View {
                     .padding(.horizontal, 4)
 
                 if paths.maps.isEmpty, paths.failed {
-                    Card {
-                        VStack(alignment: .leading, spacing: 12) {
-                            Label("Can’t Load Band Maps", systemImage: "wifi.slash")
-                                .font(.headline)
-                            Text("Check your internet connection and try again.")
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                            Button("Try Again") { Task { await update(force: true) } }
-                                .buttonStyle(.borderedProminent)
-                        }
-                    }
+                    failure
                 } else {
                     if paths.maps.isEmpty {
                         HStack(spacing: 8) {
@@ -146,11 +207,62 @@ struct BandsView: View {
     }
 }
 
-private struct SignalLegend: View {
-    var scale = BandMap.Scale.signal
+private enum BandCell: Identifiable {
+    case map(BandMap), key
+
+    var id: String {
+        switch self {
+        case .map(let map): map.id
+        case .key: "key"
+        }
+    }
+}
+
+/// What the colors and marks on the maps mean.
+private struct MapKey: View {
+    @Environment(PathStore.self) private var paths
 
     var body: some View {
-        HStack(spacing: 16) {
+        Card(fills: true) {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Map Key")
+                    .font(.system(.title3, design: .rounded, weight: .semibold))
+                SignalLegend(scale: paths.layer == .voacap ? .reliability : .signal, vertical: true)
+                Divider()
+                VStack(alignment: .leading, spacing: 8) {
+                    row("Your station at center, north up") { Image(systemName: "plus").foregroundStyle(.secondary) }
+                    row("Ring every 5,000 km") { Circle().stroke(.secondary, lineWidth: 1) }
+                    row("Sun overhead") { Circle().fill(.yellow).stroke(.primary.opacity(0.6), lineWidth: 0.75) }
+                    row("Darkness and greyline") { Circle().fill(.indigo.opacity(0.16)).stroke(.indigo.opacity(0.8), lineWidth: 1) }
+                    // The maps show the aurora only for the live model's present hour.
+                    if paths.layer == .live, paths.offset == 0 {
+                        row("Aurora forecast") { Circle().fill(.pink.opacity(0.55)) }
+                    }
+                }
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private func row(_ text: String, @ViewBuilder mark: () -> some View) -> some View {
+        HStack(spacing: 8) {
+            mark().frame(width: 12, height: 12)
+            Text(text)
+        }
+    }
+}
+
+private struct SignalLegend: View {
+    var scale = BandMap.Scale.signal
+    var vertical = false
+
+    var body: some View {
+        let layout = vertical
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+            : AnyLayout(HStackLayout(spacing: 16))
+        layout {
             ForEach([SignalLevel.strong, .workable, .weak], id: \.self) { level in
                 StatusLabel(text: text(level), color: level.color)
             }
@@ -172,19 +284,21 @@ private struct SignalLegend: View {
 
 /// Chooses which prediction the maps show and for what hour.
 private struct MapControls: View {
+    /// Puts everything on one line, for a wide window.
+    var inline = false
     @Environment(PathStore.self) private var paths
     @State private var playing = false
 
     var body: some View {
         @Bindable var paths = paths
         VStack(alignment: .leading, spacing: 10) {
-            if paths.voacapAvailable {
-                Picker("Prediction", selection: $paths.layer) {
-                    ForEach(PathStore.Layer.allCases) { Text($0.title).tag($0) }
-                }
-                .pickerStyle(.segmented)
-            }
+            if paths.voacapAvailable, !inline { layerPicker($paths.layer) }
             HStack(spacing: 12) {
+                if inline {
+                    layerPicker($paths.layer)
+                        .frame(width: 240)
+                        .disabled(!paths.voacapAvailable)
+                }
                 Button(playing ? "Pause" : "Play", systemImage: playing ? "pause.fill" : "play.fill") {
                     playing.toggle()
                 }
@@ -223,6 +337,13 @@ private struct MapControls: View {
             }
         }
         .onDisappear { playing = false }
+    }
+
+    private func layerPicker(_ layer: Binding<PathStore.Layer>) -> some View {
+        Picker("Prediction", selection: layer) {
+            ForEach(PathStore.Layer.allCases) { Text($0.title).tag($0) }
+        }
+        .pickerStyle(.segmented)
     }
 
     private var progress: (done: Int, total: Int)? {
@@ -333,10 +454,48 @@ extension BandMap {
 private struct BandTile: View {
     let map: BandMap
     var pending = false
+    /// The map's size in a wide window, where the tile also names the DX areas in reach.
+    var mapSide: CGFloat?
     @Environment(PathStore.self) private var paths
 
+    /// The DX areas with any signal and how good it is, nearest first, an order that never
+    /// changes for a station.
+    private var areas: [(prefix: String, level: SignalLevel)] {
+        guard mapSide != nil, !pending, let origin = paths.model?.origin else { return [] }
+        var found: [(prefix: String, level: SignalLevel, km: Double)] = []
+        for landmark in Landmark.all {
+            let (bearing, km) = PathModel.bearingAndDistance(from: origin, to: landmark.coordinate)
+            guard km > 800 else { continue }
+            var level = SignalLevel.closed
+            if map.scale == .reliability {
+                let percent = map.value(bearing: bearing, km: km)
+                level = percent >= 75 ? .strong : (percent >= 50 ? .workable : (percent >= 10 ? .weak : .closed))
+            } else if let model = paths.shownModel {
+                level = SignalLevel(snr: model.snr(map.band, to: landmark.coordinate))
+            }
+            if level != .closed { found.append((landmark.prefix, level, km)) }
+        }
+        return found.sorted { $0.km < $1.km }.map { ($0.prefix, $0.level) }
+    }
+
+    private func areasText(_ areas: [(prefix: String, level: SignalLevel)]) -> Text {
+        guard !areas.isEmpty else { return Text(pending ? " " : "No DX areas").foregroundStyle(.secondary) }
+        var text = Text("")
+        for area in areas {
+            let dot = Text("●").font(.system(size: 8)).foregroundStyle(area.level.color)
+            text = Text("\(text)\(dot)\u{2009}\(area.prefix)   ")
+        }
+        return text
+    }
+
+    private func spoken(_ areas: [(prefix: String, level: SignalLevel)]) -> String {
+        let names = areas.map { "\($0.prefix) \($0.level.label)" }
+        return ([reachText(map, mode: paths.mode)] + names).joined(separator: ", ")
+    }
+
     var body: some View {
-        Card {
+        let areas = areas
+        Card(fills: mapSide != nil) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(alignment: .firstTextBaseline) {
                     Text(map.band.name)
@@ -348,17 +507,25 @@ private struct BandTile: View {
                 }
                 PolarDiagram(map: map)
                     .aspectRatio(1, contentMode: .fit)
+                    .frame(width: mapSide, height: mapSide)
+                    .frame(maxWidth: .infinity)
                 StatusLabel(text: pending ? "Calculating" : reachText(map, mode: paths.mode), color: pending ? Color(.tertiaryLabel) : map.best.level.color)
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
+                if mapSide != nil {
+                    areasText(areas)
+                        .font(.footnote)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                }
             }
         }
         .contentShape(.rect(cornerRadius: 22))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(map.band.name)
-        .accessibilityValue(pending ? "Calculating" : reachText(map, mode: paths.mode))
+        .accessibilityValue(pending ? "Calculating" : spoken(areas))
         .accessibilityAddTraits(pending ? [] : .isButton)
     }
 }
@@ -455,6 +622,8 @@ struct PolarDiagram: View {
             context.stroke(disc, with: .color(.primary.opacity(0.25)), lineWidth: 1)
 
             guard showsLabels else { return }
+            // Larger lettering on the large maps an iPad has room for.
+            let lettering = min(max(radius / 24, 10), 15)
 
             for (text, x, y) in [("N", 0.0, -1.0), ("E", 1.0, 0.0), ("S", 0.0, 1.0), ("W", -1.0, 0.0)] {
                 context.draw(
@@ -464,7 +633,7 @@ struct PolarDiagram: View {
             }
             for km in [5000.0, 10000, 15000] {
                 context.draw(
-                    Text("\(Int(km / 1000))k").font(.system(size: 9)).foregroundStyle(.secondary),
+                    Text("\(Int(km / 1000))k").font(.system(size: lettering - 1)).foregroundStyle(.secondary),
                     at: CGPoint(x: center.x + 3, y: center.y + radius * km / BandMap.maxKm - 2),
                     anchor: .bottomLeading
                 )
@@ -479,7 +648,7 @@ struct PolarDiagram: View {
                     let dot = CGRect(x: point.x - 2.5, y: point.y - 2.5, width: 5, height: 5)
                     context.fill(Path(ellipseIn: dot), with: .color(.primary))
                     context.draw(
-                        Text(landmark.prefix).font(.system(size: 10, weight: .semibold)).foregroundStyle(.primary),
+                        Text(landmark.prefix).font(.system(size: lettering, weight: .semibold)).foregroundStyle(.primary),
                         at: CGPoint(x: point.x, y: point.y - 4),
                         anchor: .bottom
                     )
@@ -493,6 +662,7 @@ struct PolarDiagram: View {
 struct BandDetailView: View {
     let band: Band
     @State private var zooming = false
+    @Environment(\.isWide) private var isWide
     @Environment(Station.self) private var station
     @Environment(PathStore.self) private var paths
 
@@ -511,93 +681,153 @@ struct BandDetailView: View {
         // Keep the diagram on screen while an hour is still being calculated.
         let map: BandMap? = calculated ?? (paths.model == nil ? nil : .empty(band))
 
-        List {
-            if let map {
-                Section {
-                    VStack(alignment: .leading, spacing: 12) {
-                        MapControls()
-                        Text(calculated == nil ? "Calculating this hour…" : "\(paths.layer == .voacap ? "VOACAP median" : (paths.offset > 0 ? "Forecast" : "Live model")) for \(paths.offset == 0 ? "now" : paths.shownDate.formatted(Date.FormatStyle().weekday(.abbreviated).hour()))")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                        StatusLabel(text: calculated == nil ? "Calculating" : reachText(map, mode: paths.mode), color: map.best.level.color)
-                            .font(.headline)
-                        Button {
-                            zooming = true
-                        } label: {
-                            PolarDiagram(map: map, showsLabels: true)
-                                .aspectRatio(1, contentMode: .fit)
-                                .overlay(alignment: .bottomTrailing) {
-                                    Image(systemName: "arrow.up.left.and.arrow.down.right")
-                                        .font(.footnote.weight(.semibold))
-                                        .foregroundStyle(.secondary)
-                                        .padding(8)
-                                        .background(Color(.tertiarySystemFill), in: .circle)
-                                        .accessibilityHidden(true)
-                                }
-                                .contentShape(.rect)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("\(band.name) band map")
-                        .accessibilityHint("Opens full screen to zoom")
-                        .fullScreenCover(isPresented: $zooming) {
-                            BandMapViewer(map: map)
-                        }
-                        SignalLegend(scale: map.scale)
-                    }
-                    .padding(.vertical, 4)
-                } footer: {
-                    Text("Great-circle map centered on \(station.gridSquare ?? "your station"). Rings are every 5,000 km. The shaded side is in darkness, the line is the greyline, the yellow dot is where the sun is overhead, and pink is NOAA’s aurora forecast when shown. Tap the map to zoom.")
-                }
-            }
-
-            Section {
-                HourlyReachChart(band: band)
-            } header: {
-                Text("Next 24 Hours")
-            } footer: {
-                Text(paths.layer == .voacap
-                     ? "How far \(paths.mode.title) should reach on at least half the days, hour by hour. Drag across the chart to pick an hour."
-                     : "How far the band is open for \(paths.mode.title), hour by hour. Later hours appear once the forecast has loaded; move the slider to load it. Drag across the chart to pick an hour.")
-            }
-
-            let rows = rows
-            if !rows.isEmpty {
-                Section {
-                    ForEach(rows) { row in
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("\(row.landmark.prefix) · \(row.landmark.name)")
-                                Text("\(Int(row.bearing.rounded()))° · \(row.km.formatted(.number.precision(.fractionLength(0)))) km")
+        Group {
+            if isWide {
+                wide(map, calculated: calculated != nil)
+            } else {
+                List {
+                    if let map {
+                        Section {
+                            VStack(alignment: .leading, spacing: 12) {
+                                MapControls()
+                                Text(caption(calculated: calculated != nil))
                                     .font(.subheadline)
                                     .foregroundStyle(.secondary)
-                                    .monospacedDigit()
-                                if row.longLevel != .closed {
-                                    let bearing = Int((row.bearing + 180).truncatingRemainder(dividingBy: 360).rounded())
-                                    Text("Long path \(bearing)°: \(row.longLevel.label) · \(row.longLevel.mode)")
-                                        .font(.subheadline)
-                                        .foregroundStyle(.secondary)
-                                        .monospacedDigit()
-                                }
+                                StatusLabel(text: calculated == nil ? "Calculating" : reachText(map, mode: paths.mode), color: map.best.level.color)
+                                    .font(.headline)
+                                mapButton(map)
+                                SignalLegend(scale: map.scale)
                             }
-                            Spacer()
-                            StatusLabel(text: row.text, color: row.level.color)
-                            .foregroundStyle(.secondary)
+                            .padding(.vertical, 4)
+                        } footer: {
+                            Text(mapNote)
                         }
-                        .accessibilityElement(children: .combine)
                     }
-                } header: {
-                    Text("Paths")
-                } footer: {
-                    if paths.layer == .voacap {
-                        Text("Percent of days this month that \(paths.mode.title) should work on the short path at this hour, from VOACAP for \(paths.powerText) and half-wave dipoles.")
-                    } else {
-                        Text("Predictions for \(paths.powerText) and simple antennas, from NOAA GloTEC and D-RAP. The diagram shows the short path; a long path is listed when the model finds one open. The model covers F2-layer propagation only and ignores sporadic E, auroral absorption and antenna gain.")
-                    }
+
+                    forecastAndPaths
                 }
             }
         }
         .navigationTitle("\(band.name) · \(band.mhz.formatted(.number.precision(.fractionLength(1)))) MHz")
         .navigationBarTitleDisplayMode(.inline)
+    }
+
+    /// The map as large as the window allows, with the hours and paths in a column beside it.
+    private func wide(_ map: BandMap?, calculated: Bool) -> some View {
+        GeometryReader { geometry in
+            let column = min(max(geometry.size.width * 0.36, 320), 440)
+            HStack(spacing: 0) {
+                VStack(alignment: .leading, spacing: 12) {
+                    MapControls(inline: geometry.size.width - column > 560)
+                    if let map {
+                        HStack(alignment: .firstTextBaseline) {
+                            StatusLabel(text: calculated ? reachText(map, mode: paths.mode) : "Calculating", color: map.best.level.color)
+                                .font(.headline)
+                            Spacer()
+                            Text(caption(calculated: calculated))
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
+                        mapButton(map)
+                            .frame(maxWidth: .infinity, maxHeight: geometry.size.width > geometry.size.height ? .infinity : nil)
+                        SignalLegend(scale: map.scale)
+                        Text(mapNote)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 20)
+                .padding(.bottom, 12)
+                List { forecastAndPaths }
+                    .frame(width: column)
+            }
+        }
+        .background(Color(.systemGroupedBackground))
+    }
+
+    private func caption(calculated: Bool) -> String {
+        guard calculated else { return "Calculating this hour…" }
+        let source = paths.layer == .voacap ? "VOACAP median" : (paths.offset > 0 ? "Forecast" : "Live model")
+        let time = paths.offset == 0 ? "now" : paths.shownDate.formatted(Date.FormatStyle().weekday(.abbreviated).hour())
+        return "\(source) for \(time)"
+    }
+
+    private var mapNote: String {
+        "Great-circle map centered on \(station.gridSquare ?? "your station"). Rings are every 5,000 km. The shaded side is in darkness, the line is the greyline, the yellow dot is where the sun is overhead, and pink is NOAA’s aurora forecast when shown. Tap the map to zoom."
+    }
+
+    private func mapButton(_ map: BandMap) -> some View {
+        Button {
+            zooming = true
+        } label: {
+            PolarDiagram(map: map, showsLabels: true)
+                .aspectRatio(1, contentMode: .fit)
+                .overlay(alignment: .bottomTrailing) {
+                    Image(systemName: "arrow.up.left.and.arrow.down.right")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(8)
+                        .background(Color(.tertiarySystemFill), in: .circle)
+                        .accessibilityHidden(true)
+                }
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(band.name) band map")
+        .accessibilityHint("Opens full screen to zoom")
+        .fullScreenCover(isPresented: $zooming) {
+            BandMapViewer(map: map)
+        }
+    }
+
+    @ViewBuilder
+    private var forecastAndPaths: some View {
+        Section {
+            HourlyReachChart(band: band)
+        } header: {
+            Text("Next 24 Hours")
+        } footer: {
+            Text(paths.layer == .voacap
+                 ? "How far \(paths.mode.title) should reach on at least half the days, hour by hour. Drag across the chart to pick an hour."
+                 : "How far the band is open for \(paths.mode.title), hour by hour. Later hours appear once the forecast has loaded; move the slider to load it. Drag across the chart to pick an hour.")
+        }
+
+        let rows = rows
+        if !rows.isEmpty {
+            Section {
+                ForEach(rows) { row in
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("\(row.landmark.prefix) · \(row.landmark.name)")
+                            Text("\(Int(row.bearing.rounded()))° · \(row.km.formatted(.number.precision(.fractionLength(0)))) km")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                                .monospacedDigit()
+                            if row.longLevel != .closed {
+                                let bearing = Int((row.bearing + 180).truncatingRemainder(dividingBy: 360).rounded())
+                                Text("Long path \(bearing)°: \(row.longLevel.label) · \(row.longLevel.mode)")
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                                    .monospacedDigit()
+                            }
+                        }
+                        Spacer()
+                        StatusLabel(text: row.text, color: row.level.color)
+                        .foregroundStyle(.secondary)
+                    }
+                    .accessibilityElement(children: .combine)
+                }
+            } header: {
+                Text("Paths")
+            } footer: {
+                if paths.layer == .voacap {
+                    Text("Percent of days this month that \(paths.mode.title) should work on the short path at this hour, from VOACAP for \(paths.powerText) and half-wave dipoles.")
+                } else {
+                    Text("Predictions for \(paths.powerText) and simple antennas, from NOAA GloTEC and D-RAP. The diagram shows the short path; a long path is listed when the model finds one open. The model covers F2-layer propagation only and ignores sporadic E, auroral absorption and antenna gain.")
+                }
+            }
+        }
     }
 
     private var rows: [Row] {

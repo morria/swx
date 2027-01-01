@@ -49,6 +49,7 @@ struct StationDetailView: View {
     let topic: StationTopic
     @Environment(Station.self) private var station
     @Environment(PathStore.self) private var paths
+    @Environment(\.isWide) private var isWide
 
     var body: some View {
         List {
@@ -80,6 +81,7 @@ struct StationDetailView: View {
                 Text(footer)
             }
         }
+        .readableWidth(isWide)
         .navigationTitle(topic.title)
         .navigationBarTitleDisplayMode(.inline)
     }

@@ -2,6 +2,8 @@ import SwiftUI
 
 struct NowView: View {
     @Environment(Store.self) private var store
+    @Environment(\.isWide) private var isWide
+    @Environment(\.fitsStatus) private var fitsStatus
     @State private var showingSettings = false
     @ScaledMetric private var tileMinimum: CGFloat = 156
 
@@ -9,7 +11,11 @@ struct NowView: View {
         NavigationStack {
             Group {
                 if let snapshot = store.snapshot {
-                    content(snapshot)
+                    if isWide {
+                        wideContent(snapshot)
+                    } else {
+                        content(snapshot)
+                    }
                 } else if store.lastRefreshFailed {
                     ContentUnavailableView {
                         Label("Can’t Load Space Weather", systemImage: "wifi.slash")
@@ -31,7 +37,10 @@ struct NowView: View {
             .navigationTitle("Space Weather")
             .toolbarTitleDisplayMode(.inlineLarge)
             .navigationSubtitle(subtitle)
-            .toolbar { SettingsButton(isPresented: $showingSettings) }
+            .toolbar {
+                PadStatus(text: subtitle, isShown: fitsStatus)
+                SettingsButton(isPresented: $showingSettings)
+            }
             .sheet(isPresented: $showingSettings) { SettingsView() }
             .navigationDestination(for: Metric.self) { metric in
                 MetricDetailView(metric: metric)
@@ -44,6 +53,55 @@ struct NowView: View {
         return store.lastRefreshFailed
             ? "Couldn’t update · Last \(snapshot.fetched.localTime)"
             : "Updated \(snapshot.fetched.localTime)"
+    }
+
+    /// Every metric with a readable chart, sized to fill the window.
+    private func wideContent(_ snapshot: Snapshot) -> some View {
+        PadPage { size in
+            let columns = size.width >= 1100 ? 4 : 2
+            let rows: CGFloat = columns == 4 ? 3 : 6
+            // What is left after the summary, headings and spacing, shared between the rows of charts.
+            let chart = min(max((size.height - 262) / rows - 106, 84), 180)
+
+            VStack(alignment: .leading, spacing: 18) {
+                SummaryCard(snapshot: snapshot, isWide: true)
+                PadSection(title: "Solar") {
+                    wideGrid(snapshot, [.sfi, .ssn, .smoothedSSN, .xray], columns, chart)
+                }
+                PadSection(title: "Geomagnetic") {
+                    wideGrid(snapshot, [.kp, .aIndex, .dst, .bz], columns, chart)
+                }
+                // The particle metrics fill half a row of four, and flares take the other half.
+                let layout = columns == 4 ? AnyLayout(HStackLayout(alignment: .top, spacing: 12)) : AnyLayout(VStackLayout(spacing: 18))
+                layout {
+                    PadSection(title: "Particles") {
+                        wideGrid(snapshot, [.wind, .protons], 2, chart)
+                    }
+                    PadSection(title: "Recent Flares") {
+                        NavigationLink(value: Metric.xray) {
+                            FlaresCard(flares: snapshot.flares)
+                                .contentShape(.rect(cornerRadius: 22))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                Text((fitsStatus ? "" : "\(subtitle). ") + "Data from the NOAA Space Weather Prediction Center.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity)
+            }
+        }
+        .refreshable { await store.refresh() }
+    }
+
+    private func wideGrid(_ snapshot: Snapshot, _ metrics: [Metric], _ columns: Int, _ chart: CGFloat) -> some View {
+        TileRows(items: metrics, columns: columns) { metric in
+            NavigationLink(value: metric) {
+                WideMetricTile(metric: metric, snapshot: snapshot, chartHeight: chart)
+            }
+            .buttonStyle(.plain)
+        }
     }
 
     private func content(_ snapshot: Snapshot) -> some View {
@@ -98,10 +156,13 @@ struct NowView: View {
 
 private struct SummaryCard: View {
     let snapshot: Snapshot
+    /// Puts the scales beside the headline instead of below it.
+    var isWide = false
 
     var body: some View {
         Card {
-            VStack(alignment: .leading, spacing: 16) {
+            let layout = isWide ? AnyLayout(HStackLayout(spacing: 24)) : AnyLayout(VStackLayout(alignment: .leading, spacing: 16))
+            layout {
                 if let headline = snapshot.headline {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(headline.title)
@@ -110,10 +171,11 @@ private struct SummaryCard: View {
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                     }
+                    .frame(maxWidth: isWide ? .infinity : nil, alignment: .leading)
                     .accessibilityElement(children: .combine)
                 }
                 if let today = snapshot.scales[0] {
-                    if snapshot.headline != nil {
+                    if snapshot.headline != nil, !isWide {
                         Divider()
                     }
                     HStack(alignment: .top) {
@@ -121,6 +183,7 @@ private struct SummaryCard: View {
                         scale("S", today.s, "Radiation Storms")
                         scale("G", today.g, "Geomagnetic Storms")
                     }
+                    .frame(maxWidth: isWide ? 400 : nil)
                 }
             }
         }
@@ -198,5 +261,115 @@ private struct MetricTile: View {
         .accessibilityLabel(metric.title)
         .accessibilityValue("\(value.map(metric.format) ?? "Unavailable") \(metric.unit), \(band?.label ?? "")")
         .accessibilityAddTraits(.isButton)
+    }
+}
+
+/// A metric with its chart drawn large enough for axes and storm thresholds.
+private struct WideMetricTile: View {
+    let metric: Metric
+    let snapshot: Snapshot
+    let chartHeight: CGFloat
+
+    var body: some View {
+        let value = snapshot.value(metric)
+        let band = value.map(metric.band)
+        let series = snapshot.series(metric)
+
+        Card(fills: true) {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(alignment: .firstTextBaseline) {
+                    Label(metric.title, systemImage: metric.symbol)
+                        .font(.subheadline.weight(.semibold))
+                        .layoutPriority(1)
+                    Spacer(minLength: 8)
+                    Text(metric.chartTitle)
+                        .font(.caption)
+                        .minimumScaleFactor(0.8)
+                }
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .frame(height: 20)
+
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    Text(value.map(metric.format) ?? "—")
+                        .font(.system(.largeTitle, design: .rounded, weight: .semibold))
+                        .contentTransition(.numericText())
+                    Text(metric.unit)
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 8)
+                    StatusLabel(text: band?.label ?? "Unavailable", color: band?.level.color ?? .gray)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+
+                Group {
+                    if series.count > 1 {
+                        MetricChart(metric: metric, samples: series, detailed: true, labelsThreshold: metric != .bz)
+                    } else {
+                        Text("No recent data")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                }
+                .frame(height: chartHeight)
+                .accessibilityHidden(true)
+            }
+        }
+        .contentShape(.rect(cornerRadius: 22))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(metric.title)
+        .accessibilityValue("\(value.map(metric.format) ?? "Unavailable") \(metric.unit), \(band?.label ?? "")")
+        .accessibilityAddTraits(.isButton)
+    }
+}
+
+/// The latest flares of class C and above, newest first, in two columns.
+private struct FlaresCard: View {
+    let flares: [Flare]
+
+    var body: some View {
+        let notable = flares.filter { $0.peakFlux >= 1e-6 }
+        let shown = Array(notable.prefix(8))
+        Card(fills: true) {
+            VStack(alignment: .leading, spacing: 12) {
+                Text(notable.isEmpty ? "No flares of class C or above in the last 7 days" : "\(notable.count) of class C or above in the last 7 days")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(height: 20)
+                HStack(alignment: .top, spacing: 24) {
+                    column(shown.prefix(4))
+                    column(shown.dropFirst(4))
+                }
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isButton)
+    }
+
+    private func column(_ flares: ArraySlice<Flare>) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            ForEach(flares) { flare in
+                HStack(spacing: 10) {
+                    StatusLabel(text: flare.peakClass, color: Metric.xray.band(for: flare.peakFlux).level.color)
+                        .fontWeight(.medium)
+                        .frame(width: 64, alignment: .leading)
+                    Text(flare.peak.localDateTime)
+                    Spacer(minLength: 0)
+                    if let end = flare.end {
+                        Text("\(Int((end.timeIntervalSince(flare.begin) / 60).rounded())) min")
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .font(.subheadline)
+                .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

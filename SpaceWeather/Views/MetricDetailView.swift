@@ -3,6 +3,7 @@ import SwiftUI
 struct MetricDetailView: View {
     let metric: Metric
     @Environment(Store.self) private var store
+    @Environment(\.isWide) private var isWide
 
     var body: some View {
         let snapshot = store.snapshot
@@ -10,7 +11,7 @@ struct MetricDetailView: View {
         let band = value.map(metric.band)
         let series = snapshot?.series(metric) ?? []
 
-        List {
+        DetailColumns {
             Section {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -40,7 +41,7 @@ struct MetricDetailView: View {
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(.secondary)
                         MetricChart(metric: metric, samples: series, detailed: true)
-                            .frame(height: 200)
+                            .frame(height: isWide ? 340 : 200)
                     }
                     .padding(.vertical, 8)
                 }
@@ -57,7 +58,7 @@ struct MetricDetailView: View {
             if metric == .xray, let snapshot {
                 FlareSection(flares: snapshot.flares)
             }
-
+        } secondary: {
             Section("About") {
                 Text(metric.about)
             }
